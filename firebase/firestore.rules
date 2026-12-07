@@ -1,0 +1,57 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /shows/{showId} {
+      allow read: if true;
+
+      allow create: if request.resource.data.seatsPerSlot == 47
+        && request.resource.data.slotCount is int
+        && request.resource.data.slotCount >= 1
+        && request.resource.data.slotCount <= 5
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.description is string;
+
+      allow delete: if true;
+
+      allow update: if request.auth != null
+        && request.resource.data.seatsPerSlot == 47
+        && request.resource.data.totalBookedSeats is int
+        && request.resource.data.totalBookedSeats >= 0;
+
+      match /slots/{slotId} {
+        allow read: if true;
+
+        allow create: if request.resource.data.totalSeats == 47
+          && request.resource.data.bookedCount == 0
+          && request.resource.data.label is string
+          && request.resource.data.label.size() > 0;
+
+        allow delete: if true;
+
+        allow update: if request.auth != null
+          && request.resource.data.totalSeats == 47
+          && request.resource.data.bookedCount is int
+          && request.resource.data.bookedCount >= 0
+          && request.resource.data.bookedCount <= 47;
+      }
+    }
+
+    match /booking_events/{eventId} {
+      allow read, delete: if true;
+
+      allow create: if request.auth != null
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.seatNumbers is list
+        && request.resource.data.seatNumbers.size() > 0
+        && request.resource.data.slotBookedCount is int
+        && request.resource.data.slotBookedCount >= 1
+        && request.resource.data.slotBookedCount <= 47;
+    }
+  }
+}

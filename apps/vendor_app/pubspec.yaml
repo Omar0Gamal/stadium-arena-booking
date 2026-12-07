@@ -1,0 +1,31 @@
+name: vendor_app
+description: "Stadium Arena Match Booking — Vendor App (no authentication required)."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  arena_core:
+    path: ../../packages/arena_core
+  cloud_firestore: ^5.6.0
+  cupertino_icons: ^1.0.8
+  firebase_core: ^3.10.0
+  flutter_local_notifications: ^18.0.1
+  image_picker: ^1.1.2
+  intl: ^0.20.2
+  provider: ^6.1.2
+  shared_preferences: ^2.3.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  fake_cloud_firestore: ^3.1.0
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
