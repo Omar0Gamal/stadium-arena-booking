@@ -12,14 +12,21 @@ enum SeatVisualState {
   ownedByCurrentUser,
 }
 
+typedef ArenaSeatTileBuilder = Widget Function(
+  BuildContext context,
+  int seatNumber,
+  double tileSize,
+);
+
 class ArenaSeatGrid extends StatelessWidget {
   const ArenaSeatGrid({
     super.key,
-    required this.bookedSeats,
+    this.bookedSeats = const <int, SeatBooking>{},
     this.selectedSeats = const <int>{},
     this.currentUserId,
     this.isVendorMode = false,
     this.onSeatTap,
+    this.seatBuilder,
   });
 
   final Map<int, SeatBooking> bookedSeats;
@@ -27,11 +34,18 @@ class ArenaSeatGrid extends StatelessWidget {
   final String? currentUserId;
   final bool isVendorMode;
   final ValueChanged<int>? onSeatTap;
+  final ArenaSeatTileBuilder? seatBuilder;
 
   static final List<List<int?>> _grid = ArenaSeatLayout.buildGrid();
   static const List<String> _rowLabels = ['A', 'B', 'C', 'D', 'E'];
 
-  SeatVisualState _resolveState(int seatNumber) {
+  static SeatVisualState resolveSeatState({
+    required int seatNumber,
+    required Map<int, SeatBooking> bookedSeats,
+    Set<int> selectedSeats = const <int>{},
+    String? currentUserId,
+    bool isVendorMode = false,
+  }) {
     final booking = bookedSeats[seatNumber];
     if (isVendorMode) {
       return booking != null
@@ -52,8 +66,12 @@ class ArenaSeatGrid extends StatelessWidget {
     return SeatVisualState.available;
   }
 
-  bool _isTappable(SeatVisualState state) {
-    if (onSeatTap == null) return false;
+  static bool isSeatTappable({
+    required SeatVisualState state,
+    required bool isVendorMode,
+    required bool hasHandler,
+  }) {
+    if (!hasHandler) return false;
     if (isVendorMode) {
       return state == SeatVisualState.bookedOther;
     }
@@ -128,6 +146,7 @@ class ArenaSeatGrid extends StatelessWidget {
                           col++) ...[
                         if (col > 0) const SizedBox(width: gap),
                         _buildCell(
+                          context: context,
                           seatNumber: _grid[row][col],
                           tileSize: tileSize,
                         ),
@@ -143,18 +162,66 @@ class ArenaSeatGrid extends StatelessWidget {
     );
   }
 
-  Widget _buildCell({required int? seatNumber, required double tileSize}) {
+  Widget _buildCell({
+    required BuildContext context,
+    required int? seatNumber,
+    required double tileSize,
+  }) {
     if (seatNumber == null) {
       return SizedBox(width: tileSize, height: tileSize);
     }
 
-    final state = _resolveState(seatNumber);
-    final tappable = _isTappable(state);
+    final customBuilder = seatBuilder;
+    if (customBuilder != null) {
+      return customBuilder(context, seatNumber, tileSize);
+    }
 
-    Color fillColor;
-    Color borderColor;
-    Color textColor;
-    String semanticStatus;
+    final state = resolveSeatState(
+      seatNumber: seatNumber,
+      bookedSeats: bookedSeats,
+      selectedSeats: selectedSeats,
+      currentUserId: currentUserId,
+      isVendorMode: isVendorMode,
+    );
+    final tappable = isSeatTappable(
+      state: state,
+      isVendorMode: isVendorMode,
+      hasHandler: onSeatTap != null,
+    );
+
+    return ArenaSeatTile(
+      key: ValueKey<String>('arena_seat_$seatNumber'),
+      seatNumber: seatNumber,
+      state: state,
+      tappable: tappable,
+      tileSize: tileSize,
+      onTap: tappable ? () => onSeatTap?.call(seatNumber) : null,
+    );
+  }
+}
+
+class ArenaSeatTile extends StatelessWidget {
+  const ArenaSeatTile({
+    super.key,
+    required this.seatNumber,
+    required this.state,
+    required this.tappable,
+    required this.tileSize,
+    this.onTap,
+  });
+
+  final int seatNumber;
+  final SeatVisualState state;
+  final bool tappable;
+  final double tileSize;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color fillColor;
+    final Color borderColor;
+    final Color textColor;
+    final String semanticStatus;
 
     switch (state) {
       case SeatVisualState.available:
@@ -181,40 +248,41 @@ class ArenaSeatGrid extends StatelessWidget {
 
     final fontSize = (tileSize * 0.36).clamp(8.5, 12.5);
 
-    return Semantics(
-      button: tappable,
-      enabled: tappable,
-      label: 'Seat $seatNumber, $semanticStatus',
-      child: GestureDetector(
-        key: ValueKey<String>('arena_seat_$seatNumber'),
-        onTap: tappable
-            ? () {
-                HapticFeedback.selectionClick();
-                onSeatTap?.call(seatNumber);
-              }
-            : null,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          width: tileSize,
-          height: tileSize,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: fillColor,
-            borderRadius: BorderRadius.circular(5),
-            border: Border.all(
-              color: borderColor,
-              width: state == SeatVisualState.selected ? 1.6 : 1.0,
+    return RepaintBoundary(
+      child: Semantics(
+        button: tappable,
+        enabled: tappable,
+        label: 'Seat $seatNumber, $semanticStatus',
+        child: GestureDetector(
+          onTap: tappable
+              ? () {
+                  HapticFeedback.selectionClick();
+                  onTap?.call();
+                }
+              : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: tileSize,
+            height: tileSize,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: fillColor,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: borderColor,
+                width: state == SeatVisualState.selected ? 1.6 : 1.0,
+              ),
             ),
-          ),
-          child: Text(
-            '$seatNumber',
-            style: TextStyle(
-              color: textColor,
-              fontSize: fontSize,
-              fontWeight: state == SeatVisualState.available
-                  ? FontWeight.w500
-                  : FontWeight.w700,
-              height: 1.0,
+            child: Text(
+              '$seatNumber',
+              style: TextStyle(
+                color: textColor,
+                fontSize: fontSize,
+                fontWeight: state == SeatVisualState.available
+                    ? FontWeight.w500
+                    : FontWeight.w700,
+                height: 1.0,
+              ),
             ),
           ),
         ),

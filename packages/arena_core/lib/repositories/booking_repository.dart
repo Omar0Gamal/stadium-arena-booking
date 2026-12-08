@@ -4,11 +4,15 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../constants/arena_constants.dart';
 import '../exceptions/booking_exceptions.dart';
+import '../mappers/booking_event_mapper.dart';
+import '../mappers/seat_booking_mapper.dart';
+import '../mappers/show_mapper.dart';
+import '../mappers/time_slot_mapper.dart';
 import '../models/app_user.dart';
 import '../models/booking_event.dart';
+import '../models/document_delta.dart';
 import '../models/seat_booking.dart';
-import '../models/show_model.dart';
-import '../models/time_slot_model.dart';
+import 'firestore_delta_stream.dart';
 
 class BookingRepository {
   BookingRepository({FirebaseFirestore? firestore})
@@ -33,7 +37,9 @@ class BookingRepository {
       throw const ArenaValidationException('Select at least one seat.');
     }
     if (uniqueSeats.any((s) => !ArenaSeatLayout.isValidSeat(s))) {
-      throw const ArenaValidationException('Seat numbers must be between 1 and 47.');
+      throw const ArenaValidationException(
+        'Seat numbers must be between 1 and 47.',
+      );
     }
 
     return _firestore.runTransaction<BookingEvent>((tx) async {
@@ -47,8 +53,8 @@ class BookingRepository {
         throw const ShowOrSlotNotFoundException();
       }
 
-      final show = ShowModel.fromFirestore(showSnap);
-      final slot = TimeSlotModel.fromFirestore(slotSnap);
+      final show = ShowMapper.fromSnapshot(showSnap);
+      final slot = TimeSlotMapper.fromSnapshot(slotSnap);
 
       final conflicts =
           uniqueSeats.where(slot.seats.containsKey).toList(growable: false);
@@ -64,12 +70,14 @@ class BookingRepository {
       final displayName =
           customer.name.isEmpty ? customer.email : customer.name;
       for (final seat in uniqueSeats) {
-        updatedSeats[seat.toString()] = SeatBooking(
-          userId: customer.uid,
-          userName: displayName,
-          userEmail: customer.email,
-          bookedAt: now,
-        ).toMap();
+        updatedSeats[seat.toString()] = SeatBookingMapper.toMap(
+          SeatBooking(
+            userId: customer.uid,
+            userName: displayName,
+            userEmail: customer.email,
+            bookedAt: now,
+          ),
+        );
       }
 
       final newSlotBookedCount = updatedSeats.length;
@@ -95,77 +103,44 @@ class BookingRepository {
         customerId: customer.uid,
         customerName: displayName,
         customerEmail: customer.email,
-        seatNumbers: uniqueSeats,
+        seatNumbers: List<int>.unmodifiable(uniqueSeats),
         newlyBookedCount: uniqueSeats.length,
         slotBookedCount: newSlotBookedCount,
         showTotalBookedCount: newShowTotalBookedCount,
         createdAt: now,
       );
 
-      tx.set(eventRef, event.toFirestore(useServerTimestamp: true));
+      tx.set(
+        eventRef,
+        BookingEventMapper.toFirestore(event, useServerTimestamp: true),
+      );
       return event;
     });
   }
 
-  Stream<List<BookingEvent>> watchBookingEvents({int limit = 50}) {
-    return _eventsCol
-        .orderBy('createdAt', descending: true)
-        .limit(limit)
-        .snapshots()
-        .map((snap) => snap.docs.map(BookingEvent.fromFirestore).toList());
-  }
-
-  // Sorted client-side to avoid requiring a composite index on (customerId, createdAt).
-  Stream<List<BookingEvent>> watchUserBookings(String userId) {
-    return _eventsCol
-        .where('customerId', isEqualTo: userId)
-        .snapshots()
-        .map((snap) {
-      final list = snap.docs.map(BookingEvent.fromFirestore).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
-  }
-
-  // Seeds seen IDs from the initial snapshot so opening the app does not replay old alerts.
-  Stream<BookingEvent> watchIncomingBookingEvents() {
-    late final StreamController<BookingEvent> controller;
-    StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? sub;
-    final seenIds = <String>{};
-    var initialized = false;
-
-    controller = StreamController<BookingEvent>(
-      onListen: () {
-        sub = _eventsCol
-            .orderBy('createdAt', descending: true)
-            .limit(25)
-            .snapshots()
-            .listen(
-          (snapshot) {
-            if (!initialized) {
-              for (final doc in snapshot.docs) {
-                seenIds.add(doc.id);
-              }
-              initialized = true;
-              return;
-            }
-
-            for (final change in snapshot.docChanges) {
-              if (change.type == DocumentChangeType.added &&
-                  !seenIds.contains(change.doc.id)) {
-                seenIds.add(change.doc.id);
-                controller.add(BookingEvent.fromFirestore(change.doc));
-              }
-            }
-          },
-          onError: controller.addError,
-        );
-      },
-      onCancel: () async {
-        await sub?.cancel();
-      },
+  Stream<List<DocumentDelta<BookingEvent>>> watchBookingEvents({
+    int limit = 50,
+    void Function()? onInitialEmpty,
+  }) {
+    return watchFirestoreQueryDeltas<BookingEvent>(
+      _eventsCol.orderBy('createdAt', descending: true).limit(limit),
+      BookingEventMapper.fromSnapshot,
+      onInitialEmpty: onInitialEmpty,
     );
+  }
 
-    return controller.stream;
+  Stream<List<DocumentDelta<BookingEvent>>> watchUserBookings(
+    String userId, {
+    int limit = 50,
+    void Function()? onInitialEmpty,
+  }) {
+    return watchFirestoreQueryDeltas<BookingEvent>(
+      _eventsCol
+          .where('customerId', isEqualTo: userId)
+          .orderBy('createdAt', descending: true)
+          .limit(limit),
+      BookingEventMapper.fromSnapshot,
+      onInitialEmpty: onInitialEmpty,
+    );
   }
 }

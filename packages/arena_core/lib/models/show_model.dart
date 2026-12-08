@@ -1,9 +1,8 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:equatable/equatable.dart';
 
-import '../constants/arena_constants.dart';
 import 'time_slot_model.dart';
 
-class ShowModel {
+class ShowModel extends Equatable {
   const ShowModel({
     required this.id,
     required this.title,
@@ -30,45 +29,43 @@ class ShowModel {
 
   int get totalCapacity => slotCount * seatsPerSlot;
 
-  factory ShowModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = doc.data() ?? const <String, dynamic>{};
-    final showDateTs = data['showDate'];
-    final createdAtTs = data['createdAt'];
-    final rawPreviews = (data['slotPreviews'] as List<dynamic>?) ?? const [];
-
+  ShowModel copyWith({
+    String? id,
+    String? title,
+    String? description,
+    String? imageBase64,
+    DateTime? showDate,
+    int? seatsPerSlot,
+    int? slotCount,
+    List<SlotPreview>? slotPreviews,
+    int? totalBookedSeats,
+    DateTime? createdAt,
+  }) {
     return ShowModel(
-      id: doc.id,
-      title: (data['title'] as String?) ?? '',
-      description: (data['description'] as String?) ?? '',
-      imageBase64: (data['imageBase64'] as String?) ?? '',
-      showDate: showDateTs is Timestamp ? showDateTs.toDate() : DateTime.now(),
-      seatsPerSlot:
-          (data['seatsPerSlot'] as num?)?.toInt() ?? ArenaConstants.totalSeats,
-      slotCount: (data['slotCount'] as num?)?.toInt() ?? rawPreviews.length,
-      slotPreviews: rawPreviews
-          .whereType<Map<String, dynamic>>()
-          .map(SlotPreview.fromMap)
-          .toList(growable: false),
-      totalBookedSeats: (data['totalBookedSeats'] as num?)?.toInt() ?? 0,
-      createdAt:
-          createdAtTs is Timestamp ? createdAtTs.toDate() : DateTime.now(),
+      id: id ?? this.id,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      imageBase64: imageBase64 ?? this.imageBase64,
+      showDate: showDate ?? this.showDate,
+      seatsPerSlot: seatsPerSlot ?? this.seatsPerSlot,
+      slotCount: slotCount ?? this.slotCount,
+      slotPreviews: slotPreviews ?? this.slotPreviews,
+      totalBookedSeats: totalBookedSeats ?? this.totalBookedSeats,
+      createdAt: createdAt ?? this.createdAt,
     );
   }
 
-  Map<String, dynamic> toFirestore({bool useServerTimestamp = false}) {
-    return {
-      'title': title,
-      'titleLowercase': title.toLowerCase(),
-      'description': description,
-      'imageBase64': imageBase64,
-      'showDate': Timestamp.fromDate(showDate),
-      'seatsPerSlot': seatsPerSlot,
-      'slotCount': slotCount,
-      'slotPreviews': slotPreviews.map((s) => s.toMap()).toList(),
-      'totalBookedSeats': totalBookedSeats,
-      'createdAt': useServerTimestamp
-          ? FieldValue.serverTimestamp()
-          : Timestamp.fromDate(createdAt),
-    };
-  }
+  @override
+  List<Object?> get props => [
+        id,
+        title,
+        description,
+        imageBase64,
+        showDate,
+        seatsPerSlot,
+        slotCount,
+        slotPreviews,
+        totalBookedSeats,
+        createdAt,
+      ];
 }

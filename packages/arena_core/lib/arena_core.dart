@@ -1,7 +1,9 @@
 export 'constants/arena_constants.dart';
+export 'exceptions/auth_exceptions.dart';
 export 'exceptions/booking_exceptions.dart';
 export 'models/app_user.dart';
 export 'models/booking_event.dart';
+export 'models/document_delta.dart';
 export 'models/seat_booking.dart';
 export 'models/show_model.dart';
 export 'models/time_slot_model.dart';

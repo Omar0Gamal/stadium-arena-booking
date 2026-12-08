@@ -2,8 +2,7 @@ import 'package:arena_core/arena_core.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:vendor_app/controllers/add_show_controller.dart';
-import 'package:vendor_app/controllers/vendor_notifications_controller.dart';
+import 'package:vendor_app/cubits/add_show_cubit.dart';
 import 'package:vendor_app/main.dart';
 import 'package:vendor_app/services/vendor_notification_service.dart';
 
@@ -27,20 +26,13 @@ void main() {
       ],
     );
 
-    final notificationService = VendorNotificationService(
-      bookingRepository: bookingRepo,
-    );
-    final notificationsController = VendorNotificationsController(
-      bookingRepository: bookingRepo,
-    );
-    await notificationsController.start();
+    final notificationService = VendorNotificationService();
 
     await tester.pumpWidget(
       VendorApp(
         showRepository: showRepo,
         bookingRepository: bookingRepo,
         notificationService: notificationService,
-        notificationsController: notificationsController,
       ),
     );
     await tester.pumpAndSettle();
@@ -50,41 +42,42 @@ void main() {
     expect(find.text('Add Show'), findsOneWidget);
 
     await notificationService.dispose();
-    notificationsController.dispose();
   });
 
-  test('AddShowController enforces max 5 daily time slots and rejects duplicates',
-      () {
+  test('AddShowCubit enforces max 5 daily time slots and rejects duplicates',
+      () async {
     final firestore = FakeFirebaseFirestore();
-    final controller = AddShowController(
+    final cubit = AddShowCubit(
       showRepository: ShowRepository(firestore: firestore),
     );
 
     expect(
-      controller.addSlot(const TimeSlotInput(label: '10:00 AM', time24h: '10:00')),
+      cubit.addSlot(const TimeSlotInput(label: '10:00 AM', time24h: '10:00')),
       isNull,
     );
     // Duplicate time rejected
     expect(
-      controller.addSlot(const TimeSlotInput(label: '10:00 AM Dup', time24h: '10:00')),
+      cubit.addSlot(
+        const TimeSlotInput(label: '10:00 AM Dup', time24h: '10:00'),
+      ),
       isNotNull,
     );
 
     for (final t in ['12:00', '14:00', '16:00', '19:00']) {
       expect(
-        controller.addSlot(TimeSlotInput(label: 'Slot $t', time24h: t)),
+        cubit.addSlot(TimeSlotInput(label: 'Slot $t', time24h: t)),
         isNull,
       );
     }
 
-    expect(controller.slots.length, equals(5));
-    expect(controller.canAddMoreSlots, isFalse);
+    expect(cubit.state.slots.length, equals(5));
+    expect(cubit.state.canAddMoreSlots, isFalse);
 
     // 6th slot rejected
     expect(
-      controller.addSlot(const TimeSlotInput(label: '21:00', time24h: '21:00')),
+      cubit.addSlot(const TimeSlotInput(label: '21:00', time24h: '21:00')),
       isNotNull,
     );
-    controller.dispose();
+    await cubit.close();
   });
 }

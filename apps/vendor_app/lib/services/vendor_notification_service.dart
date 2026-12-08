@@ -6,29 +6,21 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 class VendorNotificationService {
   VendorNotificationService({
-    required BookingRepository bookingRepository,
     FlutterLocalNotificationsPlugin? plugin,
-  })  : _bookingRepository = bookingRepository,
-        _plugin = plugin ?? FlutterLocalNotificationsPlugin();
+  }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
   static const String _channelId = 'arena_bookings_channel';
   static const String _channelName = 'Seat Bookings';
   static const String _channelDescription =
       'Alerts when customers book seats for your shows.';
 
-  final BookingRepository _bookingRepository;
   final FlutterLocalNotificationsPlugin _plugin;
 
-  final StreamController<BookingEvent> _incomingController =
-      StreamController<BookingEvent>.broadcast();
   final StreamController<({String showId, String slotId})> _tapController =
       StreamController<({String showId, String slotId})>.broadcast();
 
-  StreamSubscription<BookingEvent>? _eventsSub;
   bool _initialized = false;
   int _nextNotificationId = 1000;
-
-  Stream<BookingEvent> get onBookingNotification => _incomingController.stream;
 
   Stream<({String showId, String slotId})> get onNotificationTap =>
       _tapController.stream;
@@ -69,19 +61,9 @@ class VendorNotificationService {
     } catch (e) {
       debugPrint('Notification setup warning: $e');
     }
-
-    _eventsSub = _bookingRepository.watchIncomingBookingEvents().listen(
-      (event) async {
-        _incomingController.add(event);
-        await _showOsNotification(event);
-      },
-      onError: (Object error) {
-        debugPrint('Booking listener error: $error');
-      },
-    );
   }
 
-  Future<void> _showOsNotification(BookingEvent event) async {
+  Future<void> showBookingNotification(BookingEvent event) async {
     const androidDetails = AndroidNotificationDetails(
       _channelId,
       _channelName,
@@ -118,14 +100,14 @@ class VendorNotificationService {
     final payload = response.payload;
     if (payload == null || !payload.contains('|')) return;
     final parts = payload.split('|');
-    if (parts.length == 2) {
+    if (parts.length == 2 && !_tapController.isClosed) {
       _tapController.add((showId: parts[0], slotId: parts[1]));
     }
   }
 
   Future<void> dispose() async {
-    await _eventsSub?.cancel();
-    await _incomingController.close();
-    await _tapController.close();
+    if (!_tapController.isClosed) {
+      await _tapController.close();
+    }
   }
 }

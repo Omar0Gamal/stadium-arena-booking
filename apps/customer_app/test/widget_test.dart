@@ -1,28 +1,26 @@
 import 'package:arena_core/arena_core.dart';
-import 'package:customer_app/controllers/auth_controller.dart';
-import 'package:customer_app/controllers/seat_booking_controller.dart';
+import 'package:customer_app/cubits/auth_cubit.dart';
+import 'package:customer_app/cubits/seat_booking_cubit.dart';
 import 'package:customer_app/screens/customer_home_screen.dart';
 import 'package:customer_app/screens/my_tickets_screen.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
 class _StubAuthRepository implements AuthRepository {
-  @override
-  Stream<User?> authStateChanges() => const Stream<User?>.empty();
+  _StubAuthRepository({this.initialUser});
+
+  final AppUser? initialUser;
 
   @override
-  User? get currentFirebaseUser => null;
+  String? get currentUserId => initialUser?.uid;
 
   @override
-  Future<AppUser?> getCurrentAppUser() async => AppUser(
-        uid: 'uid_1',
-        name: 'User One',
-        email: 'user1@test.com',
-        createdAt: DateTime(2026, 12, 7),
-      );
+  Stream<AppUser?> authStateChanges() => Stream<AppUser?>.value(initialUser);
+
+  @override
+  Future<AppUser?> getCurrentAppUser() async => initialUser;
 
   @override
   Future<AppUser> login({required String email, required String password}) =>
@@ -41,8 +39,16 @@ class _StubAuthRepository implements AuthRepository {
 }
 
 void main() {
-  group('Customer SeatBookingController real-time seat blocking', () {
-    test('immediately removes seats booked by User 2 from User 1 pending selection',
+  final user1 = AppUser(
+    uid: 'uid_1',
+    name: 'User One',
+    email: 'user1@test.com',
+    createdAt: DateTime(2026, 12, 7),
+  );
+
+  group('Customer SeatBookingCubit real-time seat blocking', () {
+    test(
+        'immediately removes seats booked by User 2 from User 1 pending selection',
         () async {
       final firestore = FakeFirebaseFirestore();
       final showRepo = ShowRepository(firestore: firestore);
@@ -58,7 +64,7 @@ void main() {
         ],
       );
 
-      final user1Controller = SeatBookingController(
+      final user1Cubit = SeatBookingCubit(
         showRepository: showRepo,
         bookingRepository: bookingRepo,
         showId: showId,
@@ -67,9 +73,9 @@ void main() {
 
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
-      user1Controller.toggleSeat(12);
-      user1Controller.toggleSeat(14);
-      expect(user1Controller.sortedSelectedSeats, equals([12, 14]));
+      user1Cubit.toggleSeat(12);
+      user1Cubit.toggleSeat(14);
+      expect(user1Cubit.state.sortedSelectedSeats, equals([12, 14]));
 
       final user2 = AppUser(
         uid: 'uid_2',
@@ -86,15 +92,15 @@ void main() {
 
       await Future<void>.delayed(const Duration(milliseconds: 50));
 
-      expect(user1Controller.sortedSelectedSeats, equals([14]));
-      expect(user1Controller.conflictNotice, contains('#12'));
-      expect(user1Controller.slot!.isSeatBooked(12), isTrue);
-      expect(user1Controller.slot!.isSeatBooked(13), isTrue);
+      expect(user1Cubit.state.sortedSelectedSeats, equals([14]));
+      expect(user1Cubit.state.conflictNotice, contains('#12'));
+      expect(user1Cubit.state.activeSlot!.isSeatBooked(12), isTrue);
+      expect(user1Cubit.state.activeSlot!.isSeatBooked(13), isTrue);
 
-      user1Controller.toggleSeat(13);
-      expect(user1Controller.sortedSelectedSeats, equals([14]));
+      user1Cubit.toggleSeat(13);
+      expect(user1Cubit.state.sortedSelectedSeats, equals([14]));
 
-      user1Controller.dispose();
+      await user1Cubit.close();
     });
   });
 
@@ -104,7 +110,7 @@ void main() {
       final firestore = FakeFirebaseFirestore();
       final showRepo = ShowRepository(firestore: firestore);
       final bookingRepo = BookingRepository(firestore: firestore);
-      final authRepo = _StubAuthRepository();
+      final authRepo = _StubAuthRepository(initialUser: user1);
 
       await showRepo.createShow(
         title: 'Nitro Motocross Stunt Show',
@@ -122,18 +128,18 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MultiProvider(
+        MultiRepositoryProvider(
           providers: [
-            Provider<AuthRepository>.value(value: authRepo),
-            Provider<ShowRepository>.value(value: showRepo),
-            Provider<BookingRepository>.value(value: bookingRepo),
-            ChangeNotifierProvider<AuthController>(
-              create: (_) => AuthController(authRepository: authRepo),
-            ),
+            RepositoryProvider<AuthRepository>.value(value: authRepo),
+            RepositoryProvider<ShowRepository>.value(value: showRepo),
+            RepositoryProvider<BookingRepository>.value(value: bookingRepo),
           ],
-          child: MaterialApp(
-            theme: ArenaTheme.customerTheme(),
-            home: const CustomerHomeScreen(),
+          child: BlocProvider<AuthCubit>(
+            create: (_) => AuthCubit(authRepository: authRepo),
+            child: MaterialApp(
+              theme: ArenaTheme.customerTheme(),
+              home: const CustomerHomeScreen(),
+            ),
           ),
         ),
       );
@@ -160,7 +166,7 @@ void main() {
       final firestore = FakeFirebaseFirestore();
       final showRepo = ShowRepository(firestore: firestore);
       final bookingRepo = BookingRepository(firestore: firestore);
-      final authRepo = _StubAuthRepository();
+      final authRepo = _StubAuthRepository(initialUser: user1);
 
       final showId = await showRepo.createShow(
         title: 'Arena Stunt Night',
@@ -172,28 +178,26 @@ void main() {
         ],
       );
 
-      final user = (await authRepo.getCurrentAppUser())!;
       await bookingRepo.bookSeats(
         showId: showId,
         slotId: 'slot_0',
         seatNumbers: [5, 6],
-        customer: user,
+        customer: user1,
       );
 
-      final authController = AuthController(authRepository: authRepo);
-      await authController.loadCurrentUser();
-
       await tester.pumpWidget(
-        MultiProvider(
+        MultiRepositoryProvider(
           providers: [
-            Provider<AuthRepository>.value(value: authRepo),
-            Provider<ShowRepository>.value(value: showRepo),
-            Provider<BookingRepository>.value(value: bookingRepo),
-            ChangeNotifierProvider<AuthController>.value(value: authController),
+            RepositoryProvider<AuthRepository>.value(value: authRepo),
+            RepositoryProvider<ShowRepository>.value(value: showRepo),
+            RepositoryProvider<BookingRepository>.value(value: bookingRepo),
           ],
-          child: MaterialApp(
-            theme: ArenaTheme.customerTheme(),
-            home: const MyTicketsScreen(),
+          child: BlocProvider<AuthCubit>(
+            create: (_) => AuthCubit(authRepository: authRepo),
+            child: MaterialApp(
+              theme: ArenaTheme.customerTheme(),
+              home: const MyTicketsScreen(),
+            ),
           ),
         ),
       );

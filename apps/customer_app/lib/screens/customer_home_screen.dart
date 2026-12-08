@@ -1,22 +1,34 @@
 import 'package:arena_core/arena_core.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
-import '../controllers/auth_controller.dart';
+import '../cubits/auth_cubit.dart';
+import '../cubits/shows_cubit.dart';
 import 'customer_show_detail_screen.dart';
 import 'my_tickets_screen.dart';
 
-class CustomerHomeScreen extends StatefulWidget {
+class CustomerHomeScreen extends StatelessWidget {
   const CustomerHomeScreen({super.key});
 
   @override
-  State<CustomerHomeScreen> createState() => _CustomerHomeScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider<ShowsCubit>(
+      create: (ctx) => ShowsCubit(showRepository: ctx.read<ShowRepository>()),
+      child: const _CustomerHomeView(),
+    );
+  }
 }
 
-class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
+class _CustomerHomeView extends StatefulWidget {
+  const _CustomerHomeView();
+
+  @override
+  State<_CustomerHomeView> createState() => _CustomerHomeViewState();
+}
+
+class _CustomerHomeViewState extends State<_CustomerHomeView> {
   final _searchController = TextEditingController();
-  String _searchQuery = '';
 
   @override
   void dispose() {
@@ -43,18 +55,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       ),
     );
     if (shouldLogout == true && context.mounted) {
-      await context.read<AuthController>().logout();
+      await context.read<AuthCubit>().logout();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final showRepo = context.read<ShowRepository>();
-    final user = context.watch<AuthController>().currentUser;
-    final firebaseEmail =
-        context.read<AuthRepository>().currentFirebaseUser?.email ?? '';
-    final displayEmail =
-        (user?.email.isNotEmpty ?? false) ? user!.email : firebaseEmail;
 
     return GestureDetector(
       onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
@@ -67,16 +74,21 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 'Arena Tickets',
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
               ),
-              if (displayEmail.isNotEmpty)
-                Text(
-                  displayEmail,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: Color(0xFF6B7280),
-                  ),
-                ),
+              BlocSelector<AuthCubit, AuthState, String>(
+                selector: (state) => state.user?.email ?? '',
+                builder: (context, displayEmail) {
+                  if (displayEmail.isEmpty) return const SizedBox.shrink();
+                  return Text(
+                    displayEmail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF6B7280),
+                    ),
+                  );
+                },
+              ),
             ],
           ),
           actions: [
@@ -102,56 +114,57 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-              child: TextField(
-                controller: _searchController,
-                onChanged: (value) =>
-                    setState(() => _searchQuery = value.trim()),
-                decoration: InputDecoration(
-                  hintText: 'Search shows by title',
-                  prefixIcon: const Icon(Icons.search, size: 20),
-                  suffixIcon: _searchQuery.isNotEmpty
-                      ? IconButton(
-                          tooltip: 'Clear search',
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _searchQuery = '');
-                          },
-                        )
-                      : null,
-                ),
+              child: BlocSelector<ShowsCubit, ShowsState, bool>(
+                selector: (state) => state.searchQuery.isNotEmpty,
+                builder: (context, hasQuery) {
+                  return TextField(
+                    controller: _searchController,
+                    onChanged: (value) =>
+                        context.read<ShowsCubit>().updateSearchQuery(value),
+                    decoration: InputDecoration(
+                      hintText: 'Search shows by title',
+                      prefixIcon: const Icon(Icons.search, size: 20),
+                      suffixIcon: hasQuery
+                          ? IconButton(
+                              tooltip: 'Clear search',
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                context.read<ShowsCubit>().clearSearch();
+                              },
+                            )
+                          : null,
+                    ),
+                  );
+                },
               ),
             ),
             Expanded(
-              child: StreamBuilder<List<ShowModel>>(
-                stream: showRepo.watchShows(),
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting &&
-                      !snapshot.hasData) {
+              child: BlocBuilder<ShowsCubit, ShowsState>(
+                buildWhen: (previous, current) =>
+                    previous.isLoading != current.isLoading ||
+                    previous.errorMessage != current.errorMessage ||
+                    previous.hasShows != current.hasShows ||
+                    previous.searchQuery != current.searchQuery ||
+                    previous.filteredIds != current.filteredIds,
+                builder: (context, state) {
+                  if (state.isLoading && !state.hasShows) {
                     return const Center(child: CircularProgressIndicator());
                   }
 
-                  if (snapshot.hasError) {
+                  if (state.errorMessage != null && !state.hasShows) {
                     return Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
                         child: Text(
-                          'Could not load shows.\n${snapshot.error}',
+                          'Could not load shows.\n${state.errorMessage}',
                           textAlign: TextAlign.center,
                         ),
                       ),
                     );
                   }
 
-                  final allShows = snapshot.data ?? const <ShowModel>[];
-                  final query = _searchQuery.toLowerCase();
-                  final filtered = query.isEmpty
-                      ? allShows
-                      : allShows
-                          .where((s) => s.title.toLowerCase().contains(query))
-                          .toList();
-
-                  if (allShows.isEmpty) {
+                  if (!state.hasShows) {
                     return const Center(
                       child: Padding(
                         padding: EdgeInsets.all(32),
@@ -183,12 +196,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     );
                   }
 
-                  if (filtered.isEmpty) {
+                  final filteredIds = state.filteredIds;
+                  if (filteredIds.isEmpty) {
                     return Center(
                       child: Padding(
                         padding: const EdgeInsets.all(32),
                         child: Text(
-                          'No shows match "$_searchQuery".',
+                          'No shows match "${state.searchQuery}".',
                           style: const TextStyle(color: Color(0xFF4B5563)),
                         ),
                       ),
@@ -197,20 +211,30 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
                   return ListView.separated(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                    itemCount: filtered.length,
+                    itemCount: filteredIds.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
-                      final show = filtered[index];
-                      return _CustomerShowCard(
-                        show: show,
-                        isNewest: query.isEmpty && index == 0,
-                        onTap: () {
-                          FocusManager.instance.primaryFocus?.unfocus();
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  CustomerShowDetailScreen(showId: show.id),
-                            ),
+                      final showId = filteredIds[index];
+                      final isNewest =
+                          state.searchQuery.isEmpty && index == 0;
+                      return BlocSelector<ShowsCubit, ShowsState, ShowModel?>(
+                        key: ValueKey<String>(showId),
+                        selector: (s) => s.collection[showId],
+                        builder: (context, show) {
+                          if (show == null) return const SizedBox.shrink();
+                          return _CustomerShowCard(
+                            show: show,
+                            isNewest: isNewest,
+                            showRepository: showRepo,
+                            onTap: () {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      CustomerShowDetailScreen(showId: show.id),
+                                ),
+                              );
+                            },
                           );
                         },
                       );
@@ -230,11 +254,13 @@ class _CustomerShowCard extends StatelessWidget {
   const _CustomerShowCard({
     required this.show,
     required this.isNewest,
+    required this.showRepository,
     required this.onTap,
   });
 
   final ShowModel show;
   final bool isNewest;
+  final ShowRepository showRepository;
   final VoidCallback onTap;
 
   @override
@@ -250,6 +276,12 @@ class _CustomerShowCard extends StatelessWidget {
           children: [
             ShowImageView(
               imageBase64: show.imageBase64,
+              showId: show.id,
+              cachedImageLookup: showRepository.getCachedShowImage,
+              imageLoader: (id) => showRepository.fetchShowImage(
+                id,
+                inlineFallback: show.imageBase64,
+              ),
               width: double.infinity,
               height: 165,
             ),

@@ -1,9 +1,10 @@
 import 'package:arena_core/arena_core.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
-import 'controllers/vendor_notifications_controller.dart';
+import 'cubits/vendor_notifications_cubit.dart';
+import 'cubits/vendor_shows_cubit.dart';
 import 'firebase_options.dart';
 import 'screens/vendor_home_screen.dart';
 import 'services/vendor_notification_service.dart';
@@ -16,22 +17,14 @@ Future<void> main() async {
 
   final showRepository = ShowRepository();
   final bookingRepository = BookingRepository();
-  final notificationService = VendorNotificationService(
-    bookingRepository: bookingRepository,
-  );
+  final notificationService = VendorNotificationService();
   await notificationService.initialize();
-
-  final notificationsController = VendorNotificationsController(
-    bookingRepository: bookingRepository,
-  );
-  await notificationsController.start();
 
   runApp(
     VendorApp(
       showRepository: showRepository,
       bookingRepository: bookingRepository,
       notificationService: notificationService,
-      notificationsController: notificationsController,
     ),
   );
 }
@@ -42,30 +35,40 @@ class VendorApp extends StatelessWidget {
     required this.showRepository,
     required this.bookingRepository,
     required this.notificationService,
-    required this.notificationsController,
   });
 
   final ShowRepository showRepository;
   final BookingRepository bookingRepository;
   final VendorNotificationService notificationService;
-  final VendorNotificationsController notificationsController;
 
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
+    return MultiRepositoryProvider(
       providers: [
-        Provider<ShowRepository>.value(value: showRepository),
-        Provider<BookingRepository>.value(value: bookingRepository),
-        Provider<VendorNotificationService>.value(value: notificationService),
-        ChangeNotifierProvider<VendorNotificationsController>.value(
-          value: notificationsController,
+        RepositoryProvider<ShowRepository>.value(value: showRepository),
+        RepositoryProvider<BookingRepository>.value(value: bookingRepository),
+        RepositoryProvider<VendorNotificationService>.value(
+          value: notificationService,
         ),
       ],
-      child: MaterialApp(
-        title: 'Arena Vendor',
-        debugShowCheckedModeBanner: false,
-        theme: ArenaTheme.vendorTheme(),
-        home: const VendorHomeScreen(),
+      child: MultiBlocProvider(
+        providers: [
+          BlocProvider<VendorShowsCubit>(
+            create: (_) => VendorShowsCubit(showRepository: showRepository),
+          ),
+          BlocProvider<VendorNotificationsCubit>(
+            create: (_) => VendorNotificationsCubit(
+              bookingRepository: bookingRepository,
+              notificationService: notificationService,
+            )..start(),
+          ),
+        ],
+        child: MaterialApp(
+          title: 'Arena Vendor',
+          debugShowCheckedModeBanner: false,
+          theme: ArenaTheme.vendorTheme(),
+          home: const VendorHomeScreen(),
+        ),
       ),
     );
   }

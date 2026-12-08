@@ -1,7 +1,7 @@
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
-import '../controllers/auth_controller.dart';
+import '../cubits/auth_cubit.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -31,7 +31,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final ok = await context.read<AuthController>().register(
+    final ok = await context.read<AuthCubit>().register(
           name: _nameController.text,
           email: _emailController.text,
           password: _passwordController.text,
@@ -43,7 +43,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.watch<AuthController>();
     final scheme = Theme.of(context).colorScheme;
 
     return GestureDetector(
@@ -138,36 +137,49 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     },
                     onFieldSubmitted: (_) => _submit(),
                   ),
-                  if (auth.errorMessage != null) ...[
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: scheme.errorContainer,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        auth.errorMessage!,
-                        style: TextStyle(color: scheme.onErrorContainer),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 22),
-                  FilledButton(
-                    onPressed: auth.isLoading ? null : _submit,
-                    child: auth.isLoading
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text(
-                            'Register',
-                            style: TextStyle(fontWeight: FontWeight.w600),
+                  BlocSelector<AuthCubit, AuthState, String?>(
+                    selector: (state) => state.errorMessage,
+                    builder: (context, errorMessage) {
+                      if (errorMessage == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: scheme.errorContainer,
+                            borderRadius: BorderRadius.circular(10),
                           ),
+                          child: Text(
+                            errorMessage,
+                            style: TextStyle(color: scheme.onErrorContainer),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 22),
+                  BlocSelector<AuthCubit, AuthState, bool>(
+                    selector: (state) => state.isSubmitting,
+                    builder: (context, isLoading) {
+                      return FilledButton(
+                        onPressed: isLoading ? null : _submit,
+                        child: isLoading
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Register',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                      );
+                    },
                   ),
                 ],
               ),

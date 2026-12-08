@@ -54,11 +54,19 @@ void main() {
       );
 
       final show = await showRepo.watchShow(showId).first;
-      final slots = await showRepo.watchSlots(showId).first;
+      final slotDeltas = await showRepo.watchSlots(showId).first;
+      final slots = applyDocumentDeltas(
+        const OrderedCollection<TimeSlotModel>(),
+        slotDeltas,
+      ).items;
 
       expect(show, isNotNull);
       expect(show!.seatsPerSlot, equals(47));
       expect(show.slotCount, equals(2));
+      // Image is decoupled into show_images/{showId}, not inline on shows/{showId}.
+      expect(show.imageBase64, isEmpty);
+      expect(await showRepo.fetchShowImage(showId), equals('dGVzdA=='));
+
       expect(slots.length, equals(2));
       expect(slots[0].totalSeats, equals(47));
       expect(slots[0].bookedCount, equals(0));
@@ -118,15 +126,23 @@ void main() {
       expect(slot.isSeatBooked(14), isFalse);
       expect(slot.isSeatBookedBy(12, user2.uid), isTrue);
 
-      final events = await bookingRepo.watchBookingEvents().first;
+      final eventDeltas = await bookingRepo.watchBookingEvents().first;
+      final events = applyDocumentDeltas(
+        const OrderedCollection<BookingEvent>(),
+        eventDeltas,
+      ).items;
       expect(events.length, equals(2));
 
-      final user1Bookings = await bookingRepo.watchUserBookings(user1.uid).first;
+      final user1Deltas = await bookingRepo.watchUserBookings(user1.uid).first;
+      final user1Bookings = applyDocumentDeltas(
+        const OrderedCollection<BookingEvent>(),
+        user1Deltas,
+      ).items;
       expect(user1Bookings.length, equals(1));
       expect(user1Bookings.first.seatNumbers, equals([1, 2]));
     });
 
-    test('deleteShow cascade-deletes parent show and all nested slots',
+    test('deleteShow cascade-deletes parent show, nested slots, and show_images',
         () async {
       final showId = await showRepo.createShow(
         title: 'Temporary Show',
@@ -139,6 +155,10 @@ void main() {
         ],
       );
 
+      final imageDocBefore =
+          await firestore.collection('show_images').doc(showId).get();
+      expect(imageDocBefore.exists, isTrue);
+
       await showRepo.deleteShow(showId);
 
       final showSnap = await firestore.collection('shows').doc(showId).get();
@@ -147,9 +167,12 @@ void main() {
           .doc(showId)
           .collection('slots')
           .get();
+      final imageDocAfter =
+          await firestore.collection('show_images').doc(showId).get();
 
       expect(showSnap.exists, isFalse);
       expect(slotsSnap.docs, isEmpty);
+      expect(imageDocAfter.exists, isFalse);
     });
   });
 }

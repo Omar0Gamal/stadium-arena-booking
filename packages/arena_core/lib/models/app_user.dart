@@ -1,6 +1,6 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:equatable/equatable.dart';
 
-class AppUser {
+class AppUser extends Equatable {
   const AppUser({
     required this.uid,
     required this.name,
@@ -13,23 +13,20 @@ class AppUser {
   final String email;
   final DateTime createdAt;
 
-  factory AppUser.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = doc.data() ?? const <String, dynamic>{};
-    final ts = data['createdAt'];
+  AppUser copyWith({
+    String? uid,
+    String? name,
+    String? email,
+    DateTime? createdAt,
+  }) {
     return AppUser(
-      uid: (data['uid'] as String?) ?? doc.id,
-      name: (data['name'] as String?) ?? '',
-      email: (data['email'] as String?) ?? '',
-      createdAt: ts is Timestamp ? ts.toDate() : DateTime.now(),
+      uid: uid ?? this.uid,
+      name: name ?? this.name,
+      email: email ?? this.email,
+      createdAt: createdAt ?? this.createdAt,
     );
   }
 
-  Map<String, dynamic> toFirestore() {
-    return {
-      'uid': uid,
-      'name': name,
-      'email': email,
-      'createdAt': Timestamp.fromDate(createdAt),
-    };
-  }
+  @override
+  List<Object?> get props => [uid, name, email, createdAt];
 }

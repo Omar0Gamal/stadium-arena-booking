@@ -1,60 +1,17 @@
-import 'dart:async';
-
 import 'package:arena_core/arena_core.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
-import '../controllers/vendor_notifications_controller.dart';
-import '../services/vendor_notification_service.dart';
+import '../cubits/vendor_notifications_cubit.dart';
+import '../cubits/vendor_shows_cubit.dart';
 import 'add_show_screen.dart';
 import 'vendor_notifications_screen.dart';
 import 'vendor_show_detail_screen.dart';
 
-class VendorHomeScreen extends StatefulWidget {
+class VendorHomeScreen extends StatelessWidget {
   const VendorHomeScreen({super.key});
-
-  @override
-  State<VendorHomeScreen> createState() => _VendorHomeScreenState();
-}
-
-class _VendorHomeScreenState extends State<VendorHomeScreen> {
-  StreamSubscription<BookingEvent>? _bookingAlertSub;
-  StreamSubscription<({String showId, String slotId})>? _tapSub;
-  BookingEvent? _latestBannerEvent;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final notifService = context.read<VendorNotificationService>();
-      _bookingAlertSub = notifService.onBookingNotification.listen((event) {
-        if (!mounted) return;
-        HapticFeedback.mediumImpact();
-        setState(() => _latestBannerEvent = event);
-      });
-
-      _tapSub = notifService.onNotificationTap.listen((target) {
-        if (!mounted) return;
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => VendorShowDetailScreen(
-              showId: target.showId,
-              initialSlotId: target.slotId,
-            ),
-          ),
-        );
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _bookingAlertSub?.cancel();
-    _tapSub?.cancel();
-    super.dispose();
-  }
 
   Future<void> _confirmDeleteShow(BuildContext context, ShowModel show) async {
     final confirmed = await showDialog<bool>(
@@ -81,173 +38,229 @@ class _VendorHomeScreenState extends State<VendorHomeScreen> {
     );
 
     if (confirmed != true || !context.mounted) return;
-
-    try {
-      await context.read<ShowRepository>().deleteShow(show.id);
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Deleted "${show.title}"')),
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not delete show: $e')),
-      );
-    }
+    await context.read<VendorShowsCubit>().deleteShow(show);
   }
 
   @override
   Widget build(BuildContext context) {
     final showRepo = context.read<ShowRepository>();
-    final unreadCount =
-        context.watch<VendorNotificationsController>().unreadCount;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Arena Vendor',
-          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<VendorNotificationsCubit, VendorNotificationsState>(
+          listenWhen: (previous, current) =>
+              previous.bannerHapticSeq != current.bannerHapticSeq,
+          listener: (_, __) {
+            HapticFeedback.mediumImpact();
+          },
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: () {
-              setState(() => _latestBannerEvent = null);
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const VendorNotificationsScreen(),
+        BlocListener<VendorNotificationsCubit, VendorNotificationsState>(
+          listenWhen: (previous, current) =>
+              current.pendingNavigationTarget != null &&
+              previous.pendingNavigationTarget !=
+                  current.pendingNavigationTarget,
+          listener: (context, state) {
+            final target = state.pendingNavigationTarget!;
+            context.read<VendorNotificationsCubit>().clearNavigationTarget();
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => VendorShowDetailScreen(
+                  showId: target.showId,
+                  initialSlotId: target.slotId,
                 ),
-              );
-            },
-            icon: Badge(
-              isLabelVisible: unreadCount > 0,
-              label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
-              child: const Icon(Icons.notifications_none_rounded),
-            ),
+              ),
+            );
+          },
+        ),
+        BlocListener<VendorShowsCubit, VendorShowsState>(
+          listenWhen: (previous, current) =>
+              previous.feedbackSeq != current.feedbackSeq &&
+              current.feedbackMessage != null,
+          listener: (context, state) {
+            final message = state.feedbackMessage!;
+            context.read<VendorShowsCubit>().clearFeedback();
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(message)),
+            );
+          },
+        ),
+      ],
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text(
+            'Arena Vendor',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
           ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_latestBannerEvent != null)
-            _BookingAlertBar(
-              event: _latestBannerEvent!,
-              onViewSeats: () {
-                final event = _latestBannerEvent!;
-                setState(() => _latestBannerEvent = null);
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => VendorShowDetailScreen(
-                      showId: event.showId,
-                      initialSlotId: event.slotId,
-                    ),
+          actions: [
+            BlocSelector<VendorNotificationsCubit, VendorNotificationsState,
+                int>(
+              selector: (state) => state.unreadCount,
+              builder: (context, unreadCount) {
+                return IconButton(
+                  tooltip: 'Notifications',
+                  onPressed: () {
+                    context.read<VendorNotificationsCubit>().dismissBanner();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const VendorNotificationsScreen(),
+                      ),
+                    );
+                  },
+                  icon: Badge(
+                    isLabelVisible: unreadCount > 0,
+                    label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
+                    child: const Icon(Icons.notifications_none_rounded),
                   ),
                 );
               },
-              onDismiss: () => setState(() => _latestBannerEvent = null),
             ),
-          Expanded(
-            child: StreamBuilder<List<ShowModel>>(
-              stream: showRepo.watchShows(),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting &&
-                    !snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        'Could not load shows. Check your connection.\n${snapshot.error}',
-                        textAlign: TextAlign.center,
+            const SizedBox(width: 4),
+          ],
+        ),
+        body: Column(
+          children: [
+            BlocSelector<VendorNotificationsCubit, VendorNotificationsState,
+                BookingEvent?>(
+              selector: (state) => state.latestBannerEvent,
+              builder: (context, latestBannerEvent) {
+                if (latestBannerEvent == null) return const SizedBox.shrink();
+                return _BookingAlertBar(
+                  event: latestBannerEvent,
+                  onViewSeats: () {
+                    context.read<VendorNotificationsCubit>().dismissBanner();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => VendorShowDetailScreen(
+                          showId: latestBannerEvent.showId,
+                          initialSlotId: latestBannerEvent.slotId,
+                        ),
                       ),
-                    ),
-                  );
-                }
-
-                final shows = snapshot.data ?? const <ShowModel>[];
-                if (shows.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.event_seat_outlined,
-                            size: 48,
-                            color: Color(0xFF9CA3AF),
-                          ),
-                          const SizedBox(height: 14),
-                          const Text(
-                            'No shows yet',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Add a stunt show or esports tournament with up to 5 daily time slots.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Color(0xFF6B7280)),
-                          ),
-                          const SizedBox(height: 20),
-                          FilledButton.icon(
-                            onPressed: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => const AddShowScreen(),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add Show'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-
-                return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
-                  itemCount: shows.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    final show = shows[index];
-                    return _VendorShowCard(
-                      show: show,
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                VendorShowDetailScreen(showId: show.id),
-                          ),
-                        );
-                      },
-                      onDelete: () => _confirmDeleteShow(context, show),
                     );
                   },
+                  onDismiss: () =>
+                      context.read<VendorNotificationsCubit>().dismissBanner(),
                 );
               },
             ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => const AddShowScreen(),
+            Expanded(
+              child: BlocBuilder<VendorShowsCubit, VendorShowsState>(
+                buildWhen: (previous, current) =>
+                    previous.isLoading != current.isLoading ||
+                    previous.errorMessage != current.errorMessage ||
+                    previous.collection.orderedIds !=
+                        current.collection.orderedIds,
+                builder: (context, state) {
+                  if (state.isLoading && state.collection.isEmpty) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+
+                  if (state.errorMessage != null && state.collection.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          'Could not load shows. Check your connection.\n${state.errorMessage}',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    );
+                  }
+
+                  final showIds = state.collection.orderedIds;
+                  if (showIds.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.event_seat_outlined,
+                              size: 48,
+                              color: Color(0xFF9CA3AF),
+                            ),
+                            const SizedBox(height: 14),
+                            const Text(
+                              'No shows yet',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Add a stunt show or esports tournament with up to 5 daily time slots.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Color(0xFF6B7280)),
+                            ),
+                            const SizedBox(height: 20),
+                            FilledButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => const AddShowScreen(),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.add),
+                              label: const Text('Add Show'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  return ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
+                    itemCount: showIds.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      final showId = showIds[index];
+                      return BlocSelector<VendorShowsCubit, VendorShowsState,
+                          ({ShowModel? show, bool isDeleting})>(
+                        key: ValueKey<String>(showId),
+                        selector: (s) => (
+                          show: s.collection[showId],
+                          isDeleting: s.deletingShowId == showId,
+                        ),
+                        builder: (context, item) {
+                          final show = item.show;
+                          if (show == null) return const SizedBox.shrink();
+                          return _VendorShowCard(
+                            show: show,
+                            isDeleting: item.isDeleting,
+                            showRepository: showRepo,
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      VendorShowDetailScreen(showId: show.id),
+                                ),
+                              );
+                            },
+                            onDelete: () => _confirmDeleteShow(context, show),
+                          );
+                        },
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          );
-        },
-        icon: const Icon(Icons.add),
-        label: const Text('Add Show'),
+          ],
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const AddShowScreen(),
+              ),
+            );
+          },
+          icon: const Icon(Icons.add),
+          label: const Text('Add Show'),
+        ),
       ),
     );
   }
@@ -338,11 +351,15 @@ class _BookingAlertBar extends StatelessWidget {
 class _VendorShowCard extends StatelessWidget {
   const _VendorShowCard({
     required this.show,
+    required this.isDeleting,
+    required this.showRepository,
     required this.onTap,
     required this.onDelete,
   });
 
   final ShowModel show;
+  final bool isDeleting;
+  final ShowRepository showRepository;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
@@ -361,6 +378,12 @@ class _VendorShowCard extends StatelessWidget {
           children: [
             ShowImageView(
               imageBase64: show.imageBase64,
+              showId: show.id,
+              cachedImageLookup: showRepository.getCachedShowImage,
+              imageLoader: (id) => showRepository.fetchShowImage(
+                id,
+                inlineFallback: show.imageBase64,
+              ),
               width: double.infinity,
               height: 155,
             ),
@@ -399,12 +422,18 @@ class _VendorShowCard extends StatelessWidget {
                       IconButton(
                         tooltip: 'Delete show',
                         visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          Icons.delete_outline,
-                          color: Theme.of(context).colorScheme.error,
-                          size: 20,
-                        ),
-                        onPressed: onDelete,
+                        icon: isDeleting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(
+                                Icons.delete_outline,
+                                color: Theme.of(context).colorScheme.error,
+                                size: 20,
+                              ),
+                        onPressed: isDeleting ? null : onDelete,
                       ),
                     ],
                   ),

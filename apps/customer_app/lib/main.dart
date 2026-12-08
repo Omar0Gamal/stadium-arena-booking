@@ -1,9 +1,9 @@
 import 'package:arena_core/arena_core.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:provider/provider.dart';
 
-import 'controllers/auth_controller.dart';
+import 'cubits/auth_cubit.dart';
 import 'firebase_options.dart';
 import 'screens/auth_gate.dart';
 
@@ -42,20 +42,24 @@ class CustomerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
+    return MultiRepositoryProvider(
       providers: [
-        Provider<AuthRepository>.value(value: authRepository),
-        Provider<ShowRepository>.value(value: showRepository),
-        Provider<BookingRepository>.value(value: bookingRepository),
-        ChangeNotifierProvider<AuthController>(
-          create: (_) => AuthController(authRepository: authRepository),
-        ),
+        RepositoryProvider<AuthRepository>.value(value: authRepository),
+        RepositoryProvider<ShowRepository>.value(value: showRepository),
+        RepositoryProvider<BookingRepository>.value(value: bookingRepository),
       ],
-      child: MaterialApp(
-        title: 'Arena Tickets',
-        debugShowCheckedModeBanner: false,
-        theme: ArenaTheme.customerTheme(),
-        home: homeOverride ?? const AuthGate(),
+      child: MultiBlocProvider(
+        providers: [
+          BlocProvider<AuthCubit>(
+            create: (_) => AuthCubit(authRepository: authRepository),
+          ),
+        ],
+        child: MaterialApp(
+          title: 'Arena Tickets',
+          debugShowCheckedModeBanner: false,
+          theme: ArenaTheme.customerTheme(),
+          home: homeOverride ?? const AuthGate(),
+        ),
       ),
     );
   }
